@@ -18,7 +18,10 @@ void main() {
       ),
     );
 
-    await $.pumpWidgetAndSettle(test);
+    // Network video initialization can exceed Patrol's default 10-second
+    // settling budget on an iOS simulator. Keep waiting for the loading
+    // animation to finish before checking the native video's aspect ratio.
+    await $.pumpWidgetAndSettle(test, timeout: const Duration(minutes: 1));
 
     test.expectValueEquals(16 / 9);
   });
