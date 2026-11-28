@@ -4,6 +4,7 @@ on:
     paths:
       - .github/workflows/integration_test.yml
       - "demo_app/**"
+      - "packages/core/**"
       - "packages/fwfh_chewie/**"
       - "packages/fwfh_webview/**"
 
@@ -15,8 +16,28 @@ permissions:
   contents: read
 
 jobs:
+  core:
+    name: Core analyze and tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: packages/core
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Setup Flutter
+        uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
+        with:
+          cache: true
+      - run: flutter pub get
+      - run: flutter analyze --no-pub
+      - run: flutter test --no-pub --concurrency=1
+
   android:
     runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      FIREBASE_TEST_LAB_ENABLED: ${{ secrets.FIREBASE_TEST_LAB_CREDENTIALS_JSON != '' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Setup Flutter
@@ -40,11 +61,32 @@ jobs:
           flutter build apk --config-only
           patrol build android --verbose --target patrol_test/auto_resize_test.dart
 
+      - name: Enable KVM for Android emulator
+        if: env.FIREBASE_TEST_LAB_ENABLED != 'true'
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Run Patrol on Android emulator
+        if: env.FIREBASE_TEST_LAB_ENABLED != 'true'
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2
+        with:
+          api-level: 34
+          target: google_apis
+          arch: x86_64
+          profile: pixel_7_pro
+          emulator-port: 5554
+          disable-animations: true
+          script: cd demo_app && patrol test --debug --verbose --device emulator-5554 --target patrol_test/auto_resize_test.dart
+
       - uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3.0.0
+        if: env.FIREBASE_TEST_LAB_ENABLED == 'true'
         with:
           credentials_json: ${{ secrets.FIREBASE_TEST_LAB_CREDENTIALS_JSON }}
       - uses: google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db # v3.0.1
+        if: env.FIREBASE_TEST_LAB_ENABLED == 'true'
       - name: Firebase Test Lab
+        if: env.FIREBASE_TEST_LAB_ENABLED == 'true'
         run: |
           set -e
 
@@ -63,11 +105,18 @@ jobs:
             --type instrumentation \
             --use-orchestrator
 
+      - name: Report cloud test availability
+        if: always() && env.FIREBASE_TEST_LAB_ENABLED != 'true'
+        run: |
+          echo 'Firebase Test Lab was not run: FIREBASE_TEST_LAB_CREDENTIALS_JSON is unavailable. Android build and emulator test results are reported in their own steps.' >> "$GITHUB_STEP_SUMMARY"
+
   ios:
     runs-on: macos-latest
+    timeout-minutes: 45
     env:
       DEVELOPER_DIR: /Applications/Xcode_26.2.app/Contents/Developer
       FTL_XCODE_VERSION: "26.2"
+      IOS_CLOUD_ENABLED: ${{ secrets.FIREBASE_TEST_LAB_CREDENTIALS_JSON != '' && secrets.GIT_CRYPT_KEY != '' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Setup Flutter
@@ -75,7 +124,10 @@ jobs:
         with:
           cache: true
 
+      - name: Install Patrol
+        run: dart pub global activate patrol_cli 4.1.0
       - name: Unlock Fastlane secrets
+        if: env.IOS_CLOUD_ENABLED == 'true'
         env:
           GIT_CRYPT_KEY: ${{ secrets.GIT_CRYPT_KEY }}
         run: |
@@ -85,6 +137,7 @@ jobs:
           echo "${GIT_CRYPT_KEY}" | base64 -d >/tmp/git-crypt-key
           git-crypt unlock /tmp/git-crypt-key
       - name: Verify Xcode
+        if: env.IOS_CLOUD_ENABLED == 'true'
         run: |
           set -e
 
@@ -101,19 +154,37 @@ jobs:
             exit 1
           fi
       - name: Run patrol build
+        if: env.IOS_CLOUD_ENABLED == 'true'
         run: |
           set -e
-
-          dart pub global activate patrol_cli 4.1.0
 
           cd demo_app/ios
           fastlane patrol_build
 
+      - name: Select Xcode for simulator tests
+        if: env.IOS_CLOUD_ENABLED != 'true'
+        run: echo "DEVELOPER_DIR=$(env -u DEVELOPER_DIR xcode-select --print-path)" >> "$GITHUB_ENV"
+      - name: Boot iOS simulator
+        if: env.IOS_CLOUD_ENABLED != 'true'
+        run: |
+          set -e
+
+          patrol_simulator_id=$(xcrun simctl list devices available --json | python3 -c 'import json, sys; devices = json.load(sys.stdin)["devices"]; print(next(device["udid"] for runtime in sorted(devices, reverse=True) if ".iOS-" in runtime for device in devices[runtime] if device["name"].startswith("iPhone") and device.get("isAvailable", False)))')
+          xcrun simctl bootstatus "$patrol_simulator_id" -b
+          echo "PATROL_SIMULATOR_ID=$patrol_simulator_id" >> "$GITHUB_ENV"
+      - name: Run Patrol on iOS simulator without signing credentials
+        if: env.IOS_CLOUD_ENABLED != 'true'
+        working-directory: demo_app
+        run: patrol test --debug --verbose --device "$PATROL_SIMULATOR_ID" --target patrol_test/auto_resize_test.dart
+
       - uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3.0.0
+        if: env.IOS_CLOUD_ENABLED == 'true'
         with:
           credentials_json: ${{ secrets.FIREBASE_TEST_LAB_CREDENTIALS_JSON }}
       - uses: google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db # v3.0.1
+        if: env.IOS_CLOUD_ENABLED == 'true'
       - name: Firebase Test Lab
+        if: env.IOS_CLOUD_ENABLED == 'true'
         run: |
           set -e
 
@@ -132,3 +203,8 @@ jobs:
             --timeout 10m \
             --type xctest \
             --xcode-version="$FTL_XCODE_VERSION"
+
+      - name: Report cloud test availability
+        if: always() && env.IOS_CLOUD_ENABLED != 'true'
+        run: |
+          echo 'Signed-device Firebase Test Lab tests were not run: Firebase credentials or GIT_CRYPT_KEY are unavailable. The iOS simulator test result is reported separately.' >> "$GITHUB_STEP_SUMMARY"
