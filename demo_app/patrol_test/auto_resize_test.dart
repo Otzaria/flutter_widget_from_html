@@ -1,6 +1,8 @@
+import 'dart:io';
 import 'dart:math';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fwfh_chewie/fwfh_chewie.dart';
 import 'package:fwfh_webview/fwfh_webview.dart';
@@ -9,21 +11,64 @@ import 'package:patrol/patrol.dart';
 
 void main() {
   patrolTest('VideoPlayer', ($) async {
+    var videoUrl =
+        'https://flutter-widget-from-html.github.io/pages/flower.mp4';
+    if (const bool.fromEnvironment('FWFH_LOCAL_VIDEO_FIXTURE')) {
+      // iOS simulators use a bundled video; Android and signed iOS device
+      // runs continue to exercise the network source. Both use the real
+      // native player through the unchanged fwfh VideoPlayer widget.
+      // https://docs.flutter.dev/cookbook/plugins/play-video#ios
+      final file = await $.tester.runAsync(() async {
+        final directory = await Directory.systemTemp.createTemp('fwfh-video-');
+        addTearDown(() => directory.delete(recursive: true));
+        final data = await rootBundle.load(
+          'patrol_test/fixtures/aspect_ratio_16_9.mp4',
+        );
+        return File('${directory.path}/aspect_ratio_16_9.mp4').writeAsBytes(
+          data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes),
+          flush: true,
+        );
+      });
+      expect(file, isNotNull);
+      videoUrl = file!.uri.toString();
+    }
+
+    const loadingKey = ValueKey('video-loading');
+    Object? videoError;
     final test = _AspectRatioTest(
       child: VideoPlayer(
-        'https://flutter-widget-from-html.github.io/pages/flower.mp4',
+        videoUrl,
         aspectRatio: 1,
-        loadingBuilder: (_, _, _) =>
-            const Center(child: CircularProgressIndicator()),
+        errorBuilder: (_, _, error) {
+          videoError = error;
+          return const SizedBox.shrink();
+        },
+        loadingBuilder: (_, _, _) => const Center(
+          child: CircularProgressIndicator(key: loadingKey),
+        ),
       ),
     );
 
-    // Network video initialization can exceed Patrol's default 10-second
-    // settling budget on an iOS simulator. Keep waiting for the loading
-    // animation to finish before checking the native video's aspect ratio.
-    await $.pumpWidgetAndSettle(test, timeout: const Duration(minutes: 1));
+    await $.pumpWidget(test);
+    final stopwatch = Stopwatch()..start();
+    while (find.byKey(loadingKey).evaluate().isNotEmpty &&
+        stopwatch.elapsed < const Duration(seconds: 30)) {
+      await $.pump(const Duration(milliseconds: 100));
+    }
+    expect(
+      videoError,
+      isNull,
+      reason: 'Native video initialization: $videoUrl',
+    );
+    expect(
+      find.byKey(loadingKey),
+      findsNothing,
+      reason: 'Native video initialization timed out: $videoUrl',
+    );
+    await $.pumpAndSettle();
 
     test.expectValueEquals(16 / 9);
+    await $.pumpWidget(const SizedBox.shrink());
   });
 
   final webViewTestCases = ValueVariant(const {

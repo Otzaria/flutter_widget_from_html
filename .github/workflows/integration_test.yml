@@ -173,7 +173,7 @@ jobs:
       - name: Run Patrol on iOS simulator without signing credentials
         if: env.IOS_CLOUD_ENABLED != 'true'
         working-directory: demo_app
-        run: patrol test --debug --verbose --device "$PATROL_SIMULATOR_ID" --ios "$PATROL_IOS_VERSION" --target patrol_test/auto_resize_test.dart
+        run: patrol test --debug --verbose --device "$PATROL_SIMULATOR_ID" --ios "$PATROL_IOS_VERSION" --target patrol_test/auto_resize_test.dart --dart-define=FWFH_LOCAL_VIDEO_FIXTURE=true
 
       - name: Upload iOS simulator test results
         if: always() && env.IOS_CLOUD_ENABLED != 'true'
