@@ -11,6 +11,9 @@ permissions:
 
 jobs:
   build:
+    env:
+      APPETIZE_UPLOAD_ENABLED: ${{ github.repository == 'daohoangson/flutter_widget_from_html' && secrets.APPETIZE_API_TOKEN != '' }}
+      VERCEL_DEPLOY_ENABLED: ${{ github.repository == 'daohoangson/flutter_widget_from_html' && secrets.ZEIT_TOKEN != '' && vars.VERCEL_ORG_ID != '' && vars.VERCEL_PROJECT_ID != '' }}
     defaults:
       run:
         working-directory: demo_app
@@ -34,6 +37,7 @@ jobs:
 
       - run: flutter build apk --debug
       - name: Upload debug APK
+        if: env.APPETIZE_UPLOAD_ENABLED == 'true'
         id: appetize
         run: |
           set -e
@@ -63,6 +67,7 @@ jobs:
         run: cp -R build/app/outputs/apk/release build/web/apks
 
       - name: Deploy via Vercel
+        if: env.VERCEL_DEPLOY_ENABLED == 'true'
         # https://github.com/vercel/vercel/discussions/4468
         id: now
         env:
@@ -113,3 +118,13 @@ jobs:
             - [Wordpress](${{ steps.now.outputs.url }}/#/wordpress)
           fingerprint: "## Demo app"
           replace: please
+
+      - name: Report deployment availability
+        if: always()
+        run: |
+          if [[ "$APPETIZE_UPLOAD_ENABLED" != true ]]; then
+            echo 'Appetize upload was not run: this is a fork or APPETIZE_API_TOKEN is unavailable.' >> "$GITHUB_STEP_SUMMARY"
+          fi
+          if [[ "$VERCEL_DEPLOY_ENABLED" != true ]]; then
+            echo 'Vercel deployment was not run: this is a fork or its token/project configuration is unavailable. APK and web build results are reported in their own steps.' >> "$GITHUB_STEP_SUMMARY"
+          fi
