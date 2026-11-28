@@ -137,7 +137,6 @@ jobs:
           echo "${GIT_CRYPT_KEY}" | base64 -d >/tmp/git-crypt-key
           git-crypt unlock /tmp/git-crypt-key
       - name: Verify Xcode
-        if: env.IOS_CLOUD_ENABLED == 'true'
         run: |
           set -e
 
@@ -161,21 +160,29 @@ jobs:
           cd demo_app/ios
           fastlane patrol_build
 
-      - name: Select Xcode for simulator tests
-        if: env.IOS_CLOUD_ENABLED != 'true'
-        run: echo "DEVELOPER_DIR=$(env -u DEVELOPER_DIR xcode-select --print-path)" >> "$GITHUB_ENV"
       - name: Boot iOS simulator
         if: env.IOS_CLOUD_ENABLED != 'true'
         run: |
           set -e
 
-          patrol_simulator_id=$(xcrun simctl list devices available --json | python3 -c 'import json, sys; devices = json.load(sys.stdin)["devices"]; print(next(device["udid"] for runtime in sorted(devices, reverse=True) if ".iOS-" in runtime for device in devices[runtime] if device["name"].startswith("iPhone") and device.get("isAvailable", False)))')
+          patrol_ios_version=$(xcrun --sdk iphonesimulator --show-sdk-version)
+          patrol_simulator_id=$(xcrun simctl list devices available --json | python3 -c 'import json, sys; devices = json.load(sys.stdin)["devices"]; runtime = "com.apple.CoreSimulator.SimRuntime.iOS-" + sys.argv[1].replace(".", "-"); print(next(device["udid"] for device in devices.get(runtime, []) if device["name"].startswith("iPhone") and device.get("isAvailable", False)))' "$patrol_ios_version")
           xcrun simctl bootstatus "$patrol_simulator_id" -b
+          echo "PATROL_IOS_VERSION=$patrol_ios_version" >> "$GITHUB_ENV"
           echo "PATROL_SIMULATOR_ID=$patrol_simulator_id" >> "$GITHUB_ENV"
       - name: Run Patrol on iOS simulator without signing credentials
         if: env.IOS_CLOUD_ENABLED != 'true'
         working-directory: demo_app
-        run: patrol test --debug --verbose --device "$PATROL_SIMULATOR_ID" --target patrol_test/auto_resize_test.dart
+        run: patrol test --debug --verbose --device "$PATROL_SIMULATOR_ID" --ios "$PATROL_IOS_VERSION" --target patrol_test/auto_resize_test.dart
+
+      - name: Upload iOS simulator test results
+        if: always() && env.IOS_CLOUD_ENABLED != 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ios-simulator-results
+          path: demo_app/build/ios_results_*.xcresult
+          if-no-files-found: warn
+          retention-days: 7
 
       - uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3.0.0
         if: env.IOS_CLOUD_ENABLED == 'true'
