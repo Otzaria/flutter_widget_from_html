@@ -57,6 +57,7 @@ flutter:
   assets:
     - images/
     - logos/
+    - patrol_test/fixtures/aspect_ratio_16_9.mp4
     - test/goldens.json
   fonts:
     - family: Courier

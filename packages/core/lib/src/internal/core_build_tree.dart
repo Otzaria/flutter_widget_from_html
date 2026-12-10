@@ -1,7 +1,7 @@
 import 'dart:collection';
 
-import 'package:csslib/parser.dart' as css;
 import 'package:csslib/visitor.dart' as css;
+import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
 import 'package:html/dom.dart' as dom;
 import 'package:logging/logging.dart';
@@ -10,6 +10,7 @@ import '../core_data.dart';
 import '../core_helpers.dart';
 import '../core_widget_factory.dart';
 import 'core_ops.dart';
+import 'declarations_cache.dart';
 import 'flattener.dart';
 
 // https://infra.spec.whatwg.org/#ascii-whitespace
@@ -64,8 +65,7 @@ class CoreBuildTree extends BuildTree {
 
   @override
   void operator []=(String key, String value) {
-    final styleSheet = css.parse('*{$key: $value;}');
-    _styles.addAll(styleSheet.collectDeclarations());
+    _styles.addAll(parseDeclarations('$key: $value'));
   }
 
   void addBitsFromNodes(dom.NodeList domNodes) {
@@ -93,7 +93,9 @@ class CoreBuildTree extends BuildTree {
     for (final op in ops) {
       placeholder = WidgetPlaceholder.lazy(
         op.onRenderBlock(placeholder),
-        debugLabel: '${element.localName}--${op.op.debugLabel ?? 'lazy'}',
+        debugLabel: kDebugMode
+            ? '${element.localName}--${op.op.debugLabel ?? 'lazy'}'
+            : null,
       );
     }
 
@@ -186,8 +188,8 @@ class CoreBuildTree extends BuildTree {
     final scopedBuildOps = _buildOps ??= _CoreBuildOp._newSet();
     scopedBuildOps.add(_CoreBuildOp(this, op));
     _logger.finest(
-      'Registered ${op.debugLabel ?? 'a build op'} '
-      'for ${element.localName?.toUpperCase()} tag',
+      () => 'Registered ${op.debugLabel ?? 'a build op'} '
+          'for ${element.localName?.toUpperCase()} tag',
     );
   }
 
@@ -220,11 +222,11 @@ class CoreBuildTree extends BuildTree {
             baseline: customWidget.baseline,
           ),
         );
-        _logger.fine('Custom inline widget: ${element.localName} tag');
+        _logger.fine(() => 'Custom inline widget: ${element.localName} tag');
       } else {
         // mmd: appendWidgetBitBlock
         append(WidgetBit.block(this, customWidget));
-        _logger.fine('Custom block widget: ${element.localName} tag');
+        _logger.fine(() => 'Custom block widget: ${element.localName} tag');
       }
       return;
     }
@@ -308,12 +310,10 @@ class CoreBuildTree extends BuildTree {
       return;
     }
 
-    _logger.fine('Custom styles for ${element.localName?.toUpperCase()}: $map');
+    _logger.fine(
+        () => 'Custom styles for ${element.localName?.toUpperCase()}: $map');
     final str = map.entries.map((e) => '${e.key}: ${e.value}').join(';');
-    final styleSheet = css.parse('*{$str}');
-
-    final customStyles = styleSheet.collectDeclarations();
-    _styles.addAll(customStyles);
+    _styles.addAll(parseDeclarations(str));
   }
 
   void _parseEverything() {
@@ -382,8 +382,7 @@ class _CoreBuildOp {
     }
 
     final str = map.entries.map((e) => '${e.key}: ${e.value}').join(';');
-    final styleSheet = css.parse('*{$str}');
-    return styleSheet.collectDeclarations();
+    return parseDeclarations(str);
   }
 
   BuildTree onParsed(BuildTree input) => op.onParsed?.call(input) ?? input;

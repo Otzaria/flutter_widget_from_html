@@ -30,10 +30,16 @@ class WidgetFactory extends WidgetFactoryResetter with AnchorWidgetFactory {
   /// Defaults to `false`, resulting in a Material progress indicator.
   static bool debugDeterministicLoadingWidget = false;
 
+  // Least recently used first; bounded by the total length of the data URIs.
+  static final _dataUriImages = <String, MemoryImage>{};
+  static const _dataUriImagesMaxLength = 4 * 1024 * 1024;
+  static var _dataUriImagesLength = 0;
+
   final _recognizersNeedDisposing = <GestureRecognizer>[];
 
   BuildOp? _styleBackground;
   BuildOp? _styleBorder;
+  BuildOp? _styleBoxShadow;
   BuildOp? _styleDisplayFlex;
   BuildOp? _styleMargin;
   BuildOp? _stylePadding;
@@ -150,11 +156,13 @@ class WidgetFactory extends WidgetFactoryResetter with AnchorWidgetFactory {
     Widget child, {
     BoxBorder? border,
     BorderRadius? borderRadius,
+    List<BoxShadow>? boxShadow,
     Color? color,
     DecorationImage? image,
   }) {
     if (border == null &&
         borderRadius == null &&
+        boxShadow == null &&
         color == null &&
         image == null) {
       return child;
@@ -167,6 +175,7 @@ class WidgetFactory extends WidgetFactoryResetter with AnchorWidgetFactory {
         prevDeco is BoxDecoration ? prevDeco : const BoxDecoration();
     var decoration = baseDeco.copyWith(
       border: border,
+      boxShadow: boxShadow,
       color: color,
       image: image,
     );
@@ -564,13 +573,33 @@ class WidgetFactory extends WidgetFactoryResetter with AnchorWidgetFactory {
   }
 
   /// Returns a [MemoryImage].
+  ///
+  /// Recently used providers are reused: [MemoryImage] compares its bytes by
+  /// identity, so a new instance per build would miss the image cache.
   ImageProvider? imageProviderFromDataUri(String dataUri) {
+    final cached = _dataUriImages.remove(dataUri);
+    if (cached != null) {
+      _dataUriImages[dataUri] = cached;
+      return cached;
+    }
+
     final bytes = bytesFromDataUri(dataUri);
     if (bytes == null) {
       return null;
     }
 
-    return MemoryImage(bytes);
+    final provider = MemoryImage(bytes);
+    if (dataUri.length <= _dataUriImagesMaxLength) {
+      _dataUriImages[dataUri] = provider;
+      _dataUriImagesLength += dataUri.length;
+      while (_dataUriImagesLength > _dataUriImagesMaxLength) {
+        final oldest = _dataUriImages.keys.first;
+        _dataUriImages.remove(oldest);
+        _dataUriImagesLength -= oldest.length;
+      }
+    }
+
+    return provider;
   }
 
   /// Returns a [FileImage].
@@ -898,6 +927,7 @@ class WidgetFactory extends WidgetFactoryResetter with AnchorWidgetFactory {
         tree.register(tagRuby);
 
       case 'style':
+      case 'title':
       case kTagScript:
         tree.register(
           const BuildOp.v2(
@@ -1028,6 +1058,9 @@ class WidgetFactory extends WidgetFactoryResetter with AnchorWidgetFactory {
   void parseStyle(BuildTree tree, css.Declaration style) {
     final key = style.property;
     switch (key) {
+      case kCssBoxShadow:
+        tree.register(_styleBoxShadow ??= StyleBoxShadow(this).buildOp);
+
       case kCssColor:
         final color = tryParseColor(style.value)?.rawValue;
         if (color != null) {

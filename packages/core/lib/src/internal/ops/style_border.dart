@@ -29,7 +29,9 @@ class StyleBorder {
               WidgetBit.inline(
                 tree,
                 WidgetPlaceholder(
-                  debugLabel: '${tree.element.localName}--$kCssBorder',
+                  debugLabel: kDebugMode
+                      ? '${tree.element.localName}--$kCssBorder'
+                      : null,
                   child: tree.build(),
                 ),
               ),
@@ -46,9 +48,17 @@ class StyleBorder {
           }
 
           skip(tree);
+          // sizing skips empty blocks but the border still needs their box
+          final child = placeholder.isEmpty && tree.isInline != true
+              ? StyleSizing._sizingBlock(
+                  tree,
+                  WidgetPlaceholder(child: const CssBlock(child: widget0)),
+                )
+              : placeholder;
           return WidgetPlaceholder(
-            builder: (ctx, _) => _buildBorder(tree, ctx, placeholder, border),
-            debugLabel: '${tree.element.localName}--$kCssBorder',
+            builder: (ctx, _) => _buildBorder(tree, ctx, child, border),
+            debugLabel:
+                kDebugMode ? '${tree.element.localName}--$kCssBorder' : null,
           );
         },
         priority: BoxModel.border,

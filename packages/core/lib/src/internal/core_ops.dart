@@ -3,6 +3,7 @@ import 'dart:math';
 
 import 'package:csslib/visitor.dart' as css;
 import 'package:csslib/visitor.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/widgets.dart';
 import 'package:html/dom.dart' as dom;
@@ -23,6 +24,7 @@ part 'ops/column.dart';
 part 'ops/priorities.dart';
 part 'ops/style_background.dart';
 part 'ops/style_border.dart';
+part 'ops/style_box_shadow.dart';
 part 'ops/style_display.dart';
 part 'ops/style_display_flex.dart';
 part 'ops/style_ellipsis.dart';
