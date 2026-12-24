@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/widgets.dart';
 import 'package:logging/logging.dart';
@@ -21,7 +22,9 @@ class Flattener implements Flattened {
   late List<_String> _firstStrings;
 
   late BuildBit _bit;
-  late InheritanceResolvers _inheritanceResolvers;
+  late BuildTree _styleTree = tree;
+  InheritanceResolvers get _inheritanceResolvers =>
+      _styleTree.inheritanceResolvers;
   var _hasInlineContent = false;
   InheritanceResolvers? _lastInlineContentResolvers;
   final _pending = <_PendingString>[];
@@ -64,7 +67,9 @@ class Flattener implements Flattened {
     final scopedInheritanceResolvers = _inheritanceResolvers;
     final placeholder = WidgetPlaceholder.lazy(
       child,
-      debugLabel: '${scopedTree.element.localName}--Flattener.inlineWidget',
+      debugLabel: kDebugMode
+          ? '${scopedTree.element.localName}--Flattener.inlineWidget'
+          : null,
     );
 
     placeholder.wrapWith((context, widget) {
@@ -100,10 +105,12 @@ class Flattener implements Flattened {
   void widget(Widget value) {
     _completeLoop();
 
-    final debugLabel = '${_bit.parent.element.localName}--Flattener.widget';
+    final debugLabel = kDebugMode
+        ? '${_bit.parent.element.localName}--Flattener.widget'
+        : null;
     final placeholder = WidgetPlaceholder.lazy(value, debugLabel: debugLabel);
     _widgets.add(placeholder);
-    _logger.finest('Added ${placeholder.debugLabel} widget');
+    _logger.finest(() => 'Added ${placeholder.debugLabel} widget');
   }
 
   @override
@@ -182,7 +189,6 @@ class Flattener implements Flattened {
     _firstInheritanceResolvers = inheritanceResolvers;
     _firstStrings = [];
 
-    _inheritanceResolvers = _firstInheritanceResolvers;
     _strings = _firstStrings;
     _lastInlineContentResolvers = null;
   }
@@ -201,15 +207,21 @@ class Flattener implements Flattened {
 
   void _loop(BuildBit bit) {
     _bit = bit;
-    final thisInheritanceResolvers =
-        bit.effectiveInheritanceResolvers ?? _inheritanceResolvers;
+    var styleTree = bit.effectiveStyleTree ?? _styleTree;
+    // Borrowing adjacent styles must not move whitespace across a pre-wrap
+    // boundary. The owning element decides whether to preserve it.
+    if (styleTree != bit.parent &&
+        styleTree.isPreWrap != bit.parent.isPreWrap) {
+      styleTree = bit.parent;
+    }
+    final thisInheritanceResolvers = styleTree.inheritanceResolvers;
     if (_childrenBuilder == null) {
       _resetLoop(thisInheritanceResolvers);
     }
     if (!thisInheritanceResolvers.isIdenticalWith(_inheritanceResolvers)) {
       _saveSpan();
     }
-    _inheritanceResolvers = thisInheritanceResolvers;
+    _styleTree = styleTree;
 
     if (bit is TagBrBit) {
       _lineBreak();
@@ -309,16 +321,17 @@ class Flattener implements Flattened {
       final placeholder = WidgetPlaceholder(
         builder: (context, _) {
           final resolved = scopedInheritanceResolvers.resolve(context);
-          final children = <InlineSpan>[];
+          final reversedChildren = <InlineSpan>[];
 
           var isLast_ = true;
           for (final builder in reversedBuilders) {
             final child = builder(context, isLast: isLast_);
             if (child != null) {
               isLast_ = false;
-              children.insert(0, child);
+              reversedChildren.add(child);
             }
           }
+          final children = reversedChildren.reversed.toList();
 
           final text = scopedStrings.toText(
             resolved.whitespaceOrNormal,
@@ -345,11 +358,11 @@ class Flattener implements Flattened {
 
           return wf.buildText(tree, resolved, span);
         },
-        debugLabel: '${tree.element.localName}--text',
+        debugLabel: kDebugMode ? '${tree.element.localName}--text' : null,
       );
 
       _widgets.add(placeholder);
-      _logger.finest('Added ${placeholder.debugLabel} widget');
+      _logger.finest(() => 'Added ${placeholder.debugLabel} widget');
     }
 
     if (!usesTextBoundary) {
@@ -505,10 +518,10 @@ class Flattener implements Flattened {
           textDirection: resolved.get<TextDirection>() ?? TextDirection.ltr,
         );
       },
-      debugLabel: '${tree.element.localName}--line-break',
+      debugLabel: kDebugMode ? '${tree.element.localName}--line-break' : null,
     );
     _widgets.add(placeholder);
-    _logger.finest('Added ${placeholder.debugLabel} widget');
+    _logger.finest(() => 'Added ${placeholder.debugLabel} widget');
   }
 
   GestureRecognizer? _getInlineRecognizer(
@@ -530,13 +543,25 @@ class Flattener implements Flattened {
   }
 }
 
+extension on BuildTree {
+  bool get isPreWrap {
+    for (var tree = this; tree.hasParent; tree = tree.parent) {
+      final term = tree.getStyle(kCssWhitespace)?.term;
+      if (term != null) {
+        return term == kCssWhitespacePreWrap;
+      }
+    }
+    return false;
+  }
+}
+
 extension on BuildBit {
-  InheritanceResolvers? get effectiveInheritanceResolvers {
+  BuildTree? get effectiveStyleTree {
     // the below code will find the best resolvers for this whitespace bit
     // easy case: whitespace at the beginning of a tag, use the previous style
     final parent = this.parent;
     if (this is! WhitespaceBit) {
-      return parent.inheritanceResolvers;
+      return parent;
     }
     if (this == parent.first) {
       return null;
@@ -553,7 +578,7 @@ extension on BuildBit {
         }
 
         if (tree.parent == next.parent) {
-          return next.parent.inheritanceResolvers;
+          return next.parent;
         } else {
           return null;
         }
@@ -561,7 +586,7 @@ extension on BuildBit {
     }
 
     // fallback to parent's
-    return parent.inheritanceResolvers;
+    return parent;
   }
 
   BuildBit? get nextNonWhitespace {
@@ -685,7 +710,9 @@ extension on List<_String> {
     }
 
     if (isLast) {
-      return result.replaceFirst(RegExp(r'\n$'), '');
+      return result.endsWith('\n')
+          ? result.substring(0, result.length - 1)
+          : result;
     }
 
     return result;
